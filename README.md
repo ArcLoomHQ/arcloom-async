@@ -2,7 +2,7 @@
 
 将同步宿主接到 asyncio 应用，支持异步运行、事件流和有并发上限的任务批次。
 
-**Python 3.9+** · [版本 0.1.0](pyproject.toml) · [源码](src/) · [ArcLoom 内核](https://github.com/ArcLoomHQ/arcloom) · [Apache-2.0](LICENSE)
+**Python 3.9+** · [版本 0.1.1](pyproject.toml) · [源码](src/) · [ArcLoom 内核](https://github.com/ArcLoomHQ/arcloom) · [Apache-2.0](LICENSE)
 
 ## 安装
 
@@ -43,6 +43,10 @@ print([row.answer for row in results])
 ```
 
 ## 使用说明
+
+### 慢消费者
+
+`stream(..., capacity=64, numbered=True)` 逐条返回序号、类型和值。队列满时生产者等待消费者，提前退出会唤醒等待者。序号是本次订阅内的位置，重新执行含写入的任务不能作为断线重放。`map_bounded(operation, inputs, concurrency=4, partial_results=True)` 按需拉取输入，可接原生协程。完成后的结果列表仍需与输入数量相称的内存。
 
 用 `await run_async(profile, task, control=RunControl(timeout=5))` 把同步执行放在线程池。用 `await run_many(profile, tasks, concurrency=3)` 限制同时执行的独立任务数量，按输入顺序返回。每次运行有独立状态、ID 和预算。共享的模型、执行器及插件必须支持并发，含副作用的任务由业务保证可并行。
 

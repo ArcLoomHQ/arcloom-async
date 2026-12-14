@@ -3,6 +3,8 @@
 import asyncio
 from contextlib import asynccontextmanager
 from functools import partial
+from concurrent.futures import TimeoutError as Pending
+from threading import Event
 
 from arcloom import RunControl
 
@@ -24,15 +26,31 @@ async def run_many(profile, tasks, *, concurrency=4, timeout=None):
     """Bound concurrent runs. Return results in the same order as the supplied tasks."""
     if type(concurrency) is not int or concurrency < 1:
         raise ValueError("Expected a positive concurrency limit")
-    slots = asyncio.Semaphore(concurrency)
+    return await map_bounded(lambda task: run_async(profile, task, control=RunControl(timeout)), tasks, concurrency)
 
-    async def execute(task):
-        async with slots:
-            return await run_async(profile, task, control=RunControl(timeout))
 
-    jobs = [asyncio.create_task(execute(task)) for task in tasks]
+async def map_bounded(operation, items, concurrency=4, *, partial_results=False):
+    """Pull work only as slots become available. Return exceptions only on explicit opt-in."""
+    if type(concurrency) is not int or concurrency < 1:
+        raise ValueError("Expected positive concurrency")
+    source = enumerate(items)
+    results = []
+
+    async def consume():
+        for position, item in source:
+            results.append(None)
+            try:
+                results[position] = await operation(item)
+            except Exception as error:
+                if not partial_results:
+                    raise
+                results[position] = error
+            await asyncio.sleep(0)
+
+    jobs = [asyncio.create_task(consume()) for _ in range(concurrency)]
     try:
-        return await asyncio.gather(*jobs)
+        await asyncio.gather(*jobs)
+        return results
     finally:
         for job in jobs:
             if not job.done():
@@ -41,13 +59,25 @@ async def run_many(profile, tasks, *, concurrency=4, timeout=None):
 
 
 @asynccontextmanager
-async def stream(profile, task, *, timeout=None, deltas=False, trace=None):
+async def stream(profile, task, *, timeout=None, deltas=False, trace=None, capacity=64, cursor=0, numbered=False):
     """Yield a single-consumer stream of (kind, value) pairs and its cancellation control."""
     loop = asyncio.get_running_loop()
-    queue = asyncio.Queue()
+    if type(capacity) is not int or capacity < 1 or type(cursor) is not int or cursor < 0:
+        raise ValueError("Invalid stream bounds")
+    queue = asyncio.Queue(maxsize=capacity)
+    closing = Event()
 
     def send(kind, value):
-        loop.call_soon_threadsafe(queue.put_nowait, (kind, value))
+        if closing.is_set():
+            return
+        future = asyncio.run_coroutine_threadsafe(queue.put((kind, value)), loop)
+        while not closing.is_set():
+            try:
+                future.result(0.05)
+                return
+            except Pending:
+                continue
+        future.cancel()
 
     def observe(event):
         if trace is not None:
@@ -56,19 +86,30 @@ async def stream(profile, task, *, timeout=None, deltas=False, trace=None):
 
     signal = RunControl(timeout, on_delta=(lambda text: send("delta", text)) if deltas else None)
     job = asyncio.create_task(run_async(profile, task, trace=observe, control=signal))
-    job.add_done_callback(lambda completed: queue.put_nowait(("end", completed)))
+    async def end():
+        await asyncio.wait([job])
+        await queue.put(("end", job))
+
+    sentinel = asyncio.create_task(end())
 
     async def consume():
+        position = 0
         while True:
             kind, value = await queue.get()
+            position += 1
             if kind == "end":
-                yield "result", value.result()
+                record = ("result", value.result())
+                yield (position, *record) if numbered else record
                 return
-            yield kind, value
+            if position > cursor:
+                yield (position, kind, value) if numbered else (kind, value)
 
     try:
         yield signal, consume()
     finally:
+        closing.set()
+        sentinel.cancel()
+        await asyncio.gather(sentinel, return_exceptions=True)
         if not job.done():
             signal.cancel()
         await asyncio.shield(job)
