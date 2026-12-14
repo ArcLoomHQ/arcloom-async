@@ -59,7 +59,7 @@ async def map_bounded(operation, items, concurrency=4, *, partial_results=False)
 
 
 @asynccontextmanager
-async def stream(profile, task, *, timeout=None, deltas=False, trace=None, capacity=64, numbered=False):
+async def stream(profile, task, *, timeout=None, deltas=False, trace=None, capacity=64, numbered=False, frames=False):
     """Yield a single-consumer stream of (kind, value) pairs and its cancellation control."""
     loop = asyncio.get_running_loop()
     if type(capacity) is not int or capacity < 1:
@@ -84,7 +84,8 @@ async def stream(profile, task, *, timeout=None, deltas=False, trace=None, capac
             trace(event)
         send("event", event)
 
-    signal = RunControl(timeout, on_delta=(lambda text: send("delta", text)) if deltas else None)
+    signal = RunControl(timeout, on_delta=(lambda text: send("delta", text)) if deltas else None,
+                        on_frame=(lambda frame: send("frame", frame)) if frames else None)
     job = asyncio.create_task(run_async(profile, task, trace=observe, control=signal))
     async def end():
         await asyncio.wait([job])

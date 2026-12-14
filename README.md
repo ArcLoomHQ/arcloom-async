@@ -2,7 +2,7 @@
 
 将同步宿主接到 asyncio 应用，支持异步运行、事件流和有并发上限的任务批次。
 
-**Python 3.9+** · [版本 0.1.2](pyproject.toml) · [源码](src/) · [ArcLoom 内核](https://github.com/ArcLoomHQ/arcloom) · [Apache-2.0](LICENSE)
+**Python 3.9+** · [版本 0.1.4](pyproject.toml) · [源码](src/) · [ArcLoom 内核](https://github.com/ArcLoomHQ/arcloom) · [Apache-2.0](LICENSE)
 
 ## 安装
 
@@ -43,6 +43,8 @@ print([row.answer for row in results])
 ```
 
 ## 使用说明
+
+`stream(..., frames=True, numbered=True)` 会额外提供 frame，包含 run_id、step、model 和 text。故障切换后用运行编号和步骤号区分片段，不能把两个尝试接成同一段指令。
 
 对已有 JSONL 文件使用 `async for number, row in replay(path, after=cursor)`。只读取指定序号之后的完整记录，遇到重复、跳号或混入其他运行时拒绝，末尾半行留待下一次读取。文件游标独立于直播片段序号。
 
