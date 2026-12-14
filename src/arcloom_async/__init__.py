@@ -59,10 +59,10 @@ async def map_bounded(operation, items, concurrency=4, *, partial_results=False)
 
 
 @asynccontextmanager
-async def stream(profile, task, *, timeout=None, deltas=False, trace=None, capacity=64, cursor=0, numbered=False):
+async def stream(profile, task, *, timeout=None, deltas=False, trace=None, capacity=64, numbered=False):
     """Yield a single-consumer stream of (kind, value) pairs and its cancellation control."""
     loop = asyncio.get_running_loop()
-    if type(capacity) is not int or capacity < 1 or type(cursor) is not int or cursor < 0:
+    if type(capacity) is not int or capacity < 1:
         raise ValueError("Invalid stream bounds")
     queue = asyncio.Queue(maxsize=capacity)
     closing = Event()
@@ -101,8 +101,7 @@ async def stream(profile, task, *, timeout=None, deltas=False, trace=None, capac
                 record = ("result", value.result())
                 yield (position, *record) if numbered else record
                 return
-            if position > cursor:
-                yield (position, kind, value) if numbered else (kind, value)
+            yield (position, kind, value) if numbered else (kind, value)
 
     try:
         yield signal, consume()
@@ -113,3 +112,24 @@ async def stream(profile, task, *, timeout=None, deltas=False, trace=None, capac
         if not job.done():
             signal.cancel()
         await asyncio.shield(job)
+
+
+async def replay(path, *, after=0):
+    """Read committed events from a single run after a cursor, without resubmitting the task."""
+    import json
+    from pathlib import Path
+
+    if type(after) is not int or after < 0:
+        raise ValueError("Invalid cursor")
+    last, run_id = 0, None
+    with Path(path).open(encoding="utf-8-sig") as stream:
+        for line in stream:
+            if not line.endswith("\n"):
+                return
+            row = json.loads(line)
+            if (run_id is not None and row["run_id"] != run_id) or row["sequence"] != last + 1:
+                raise ValueError("Missing, duplicate or unrelated event")
+            run_id, last = row["run_id"], row["sequence"]
+            if last > after:
+                yield last, row
+                await asyncio.sleep(0)

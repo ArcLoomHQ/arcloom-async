@@ -44,6 +44,8 @@ print([row.answer for row in results])
 
 ## 使用说明
 
+对已有 JSONL 文件使用 `async for number, row in replay(path, after=cursor)`。只读取指定序号之后的完整记录，遇到重复、跳号或混入其他运行时拒绝，末尾半行留待下一次读取。文件游标独立于直播片段序号。
+
 ### 慢消费者
 
 `stream(..., capacity=64, numbered=True)` 逐条返回序号、类型和值。队列满时生产者等待消费者，提前退出会唤醒等待者。序号是本次订阅内的位置，重新执行含写入的任务不能作为断线重放。`map_bounded(operation, inputs, concurrency=4, partial_results=True)` 按需拉取输入，可接原生协程。完成后的结果列表仍需与输入数量相称的内存。
