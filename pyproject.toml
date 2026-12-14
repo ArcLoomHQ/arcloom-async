@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "arcloom-async"
-version = "0.1.5"
+version = "0.1.6"
 requires-python = ">=3.9"
 license = "Apache-2.0"
 license-files = ["LICENSE"]

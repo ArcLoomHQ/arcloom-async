@@ -40,7 +40,7 @@ class Fairness(unittest.IsolatedAsyncioTestCase):
             pending.cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await pending
-        async with queue.slot("a", timeout=0.5):
-            pass
+        async with queue.slot("a", timeout=0.5) as wait_ms:
+            self.assertGreaterEqual(wait_ms, 0)
         self.assertFalse(queue._waiting)
         self.assertFalse(queue._running)

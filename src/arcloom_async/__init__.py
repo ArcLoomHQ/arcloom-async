@@ -192,7 +192,9 @@ class FairQueue:
         lanes = self._waiting[tenant]
         if sum(map(len, lanes)) >= self.backlog:
             raise asyncio.QueueFull()
-        ticket = asyncio.get_running_loop().create_future()
+        loop = asyncio.get_running_loop()
+        start = loop.time()
+        ticket = loop.create_future()
         lane = lanes[int(interactive)]
         lane.append(ticket)
         self._schedule()
@@ -204,7 +206,7 @@ class FairQueue:
                     await asyncio.wait_for(asyncio.shield(ticket), timeout)
             except asyncio.TimeoutError as error:
                 raise QueueTimeout("queue_timeout") from error
-            yield
+            yield 1000 * (loop.time() - start)
         finally:
             if ticket.done():
                 self._active -= 1

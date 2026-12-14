@@ -2,7 +2,7 @@
 
 将同步宿主接到 asyncio 应用，支持异步运行、事件流和有并发上限的任务批次。
 
-**Python 3.9+** · [版本 0.1.5](pyproject.toml) · [源码](src/) · [ArcLoom 内核](https://github.com/ArcLoomHQ/arcloom) · [Apache-2.0](LICENSE)
+**Python 3.9+** · [版本 0.1.6](pyproject.toml) · [源码](src/) · [ArcLoom 内核](https://github.com/ArcLoomHQ/arcloom) · [Apache-2.0](LICENSE)
 
 ## 安装
 
@@ -72,6 +72,8 @@ asyncio.run(observe())
 ### 分租户排队
 
 同一事件循环创建一个 `FairQueue(concurrency=4, per_tenant=2, backlog=32)`。在 `async with queue.slot(tenant, timeout=1, interactive=True):` 内调用 `await run_async(...)` 或原生协程。身份由调用方认证。租户轮转，每个租户的等待数另有上限。交互任务可在本租户内优先，连续三次后让一个批量任务先走。队列超时报 `QueueTimeout("queue_timeout")`，单次执行期限仍由 `RunControl` 管理。等待取消会移除票据，执行取消等实际退出才归还并发名额。此队列在内存中调度，持久任务由工作进程另行接管。
+
+需要追踪排队时长时，使用 `async with queue.slot(tenant) as wait_ms:`。在该作用域内向内核 0.1.12 或更高版本传 `RunControl(queue_ms=wait_ms)`。按事件循环实际计时，已超时的等待不会启动任务。
 
 ## 测试与验证
 
