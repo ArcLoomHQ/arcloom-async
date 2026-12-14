@@ -1,6 +1,8 @@
 """Async bridges for synchronous ArcLoom components."""
 
 import asyncio
+from collections import Counter, deque
+import math
 from contextlib import asynccontextmanager
 from functools import partial
 from concurrent.futures import TimeoutError as Pending
@@ -134,3 +136,85 @@ async def replay(path, *, after=0):
             if last > after:
                 yield last, row
                 await asyncio.sleep(0)
+
+
+class QueueTimeout(TimeoutError):
+    """Work expired before acquiring a worker."""
+
+
+class FairQueue:
+    """Bound each tenant's backlog and rotate nonempty tenants on a single event loop."""
+
+    def __init__(self, *, concurrency=4, per_tenant=2, backlog=32):
+        if any(type(n) is not int or n < 1 for n in (concurrency, per_tenant, backlog)):
+            raise ValueError("Expected positive scheduling limits")
+        self.limit, self.per_tenant, self.backlog = concurrency, per_tenant, backlog
+        self._waiting = {}
+        self._order = deque()
+        self._running = Counter()
+        self._burst = Counter()
+        self._active = 0
+
+    def _schedule(self):
+        while self._order and self._active < self.limit:
+            for _ in range(len(self._order)):
+                tenant = self._order.popleft()
+                if self._running[tenant] < self.per_tenant:
+                    break
+                self._order.append(tenant)
+            else:
+                return
+            batch, urgent = self._waiting[tenant]
+            if urgent and (not batch or self._burst[tenant] < 3):
+                ticket = urgent.popleft()
+                self._burst[tenant] += 1
+            else:
+                ticket = batch.popleft()
+                self._burst[tenant] = 0
+            if batch or urgent:
+                self._order.append(tenant)
+            else:
+                del self._waiting[tenant]
+                self._burst.pop(tenant, None)
+            self._active += 1
+            self._running[tenant] += 1
+            ticket.set_result(None)
+
+    @asynccontextmanager
+    async def slot(self, tenant, *, timeout=None, interactive=False):
+        if (not isinstance(tenant, str) or not tenant.strip() or type(interactive) is not bool or
+                (timeout is not None and (type(timeout) not in (int, float) or
+                                          not math.isfinite(timeout) or timeout <= 0))):
+            raise ValueError("Invalid tenant or queue deadline")
+        if tenant not in self._waiting:
+            self._waiting[tenant] = (deque(), deque())
+            self._order.append(tenant)
+        lanes = self._waiting[tenant]
+        if sum(map(len, lanes)) >= self.backlog:
+            raise asyncio.QueueFull()
+        ticket = asyncio.get_running_loop().create_future()
+        lane = lanes[int(interactive)]
+        lane.append(ticket)
+        self._schedule()
+        try:
+            try:
+                # Never cancel the inner ticket. The finally block owns the slot
+                # even if a concurrent cancellation races with a successful grant.
+                if not ticket.done():
+                    await asyncio.wait_for(asyncio.shield(ticket), timeout)
+            except asyncio.TimeoutError as error:
+                raise QueueTimeout("queue_timeout") from error
+            yield
+        finally:
+            if ticket.done():
+                self._active -= 1
+                self._running[tenant] -= 1
+                if not self._running[tenant]:
+                    del self._running[tenant]
+            else:
+                lane.remove(ticket)
+                if not any(lanes):
+                    self._order.remove(tenant)
+                    del self._waiting[tenant]
+                    self._burst.pop(tenant, None)
+            self._schedule()
